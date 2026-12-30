@@ -50,6 +50,9 @@ env:
   REGISTRY: opensourceways-w5peto.swr-pro.myhuaweicloud.com/opensourceway
   # 与官方 release-docker-images.yml 一致：OpenResty 基础镜像用 TCR opensource 镜像，避开 docker hub 限流
   OPENRESTY_BASE_IMAGE: cube-sandbox-image.tencentcloudcr.com/opensource/openresty:1.21.4.1-6-alpine-fat
+  # juicefs 第三方基础镜像不在本 SWR（我们只构建 22 个组件镜像），指回上游 TCR int
+  # （build 脚本默认把它派生到 ${REGISTRY}/juicefs:ce-v1.4.2，SWR 无此镜像会 not found）
+  JUICEFS_IMAGE: cube-sandbox-int.tencentcloudcr.com/cube-sandbox/juicefs:ce-v1.4.2
 
 jobs:
   build:
