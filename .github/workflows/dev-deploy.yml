@@ -52,13 +52,14 @@ env:
 
 jobs:
   deploy:
-    runs-on: linux-amd64-cpu-1
+    runs-on: [self-hosted, dind-builder]
     timeout-minutes: 15
-    container:
-      image: python:3.12
     steps:
-      - name: Install PyYAML
-        run: pip install --no-cache-dir pyyaml
+      - name: Ensure PyYAML
+        run: |
+          python3 -c "import yaml" 2>/dev/null || \
+            python3 -m pip install --user --break-system-packages pyyaml || \
+            python3 -m pip install --user pyyaml
       - name: Bump component image tags in GitOps values and push
         env:
           GITOPS_TOKEN: ${{ secrets.GITOPS_TOKEN }}
