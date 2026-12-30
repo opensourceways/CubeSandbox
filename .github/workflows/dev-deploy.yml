@@ -52,7 +52,7 @@ env:
 
 jobs:
   deploy:
-    runs-on: [self-hosted, dind-builder]
+    runs-on: [self-hosted, linux-amd64-cpu-8]
     timeout-minutes: 15
     steps:
       - name: Bump component image tags in GitOps values and push
