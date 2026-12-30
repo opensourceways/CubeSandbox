@@ -76,8 +76,8 @@ jobs:
       - name: Login SWR
         if: ${{ inputs.push != false }}
         run: |
-          echo "${{ secrets.SWR_PASS }}" | docker login \
-            -u '${{ secrets.SWR_USER }}' --password-stdin \
+          echo "${{ secrets.SWR_PASSWORD }}" | docker login \
+            -u '${{ secrets.SWR_USERNAME }}' --password-stdin \
             opensourceways-w5peto.swr-pro.myhuaweicloud.com
 
       - name: Build component images
