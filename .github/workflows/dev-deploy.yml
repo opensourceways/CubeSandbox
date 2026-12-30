@@ -1,0 +1,146 @@
+name: dev-deploy
+
+# 部署委托入口：agentic-infra 平台 backlog issue-3-release（sub_modes.mode=deploy-only）
+# 经 workflow_dispatch 调用本 workflow，契约：
+#   inputs: tag（branch-sha tag，如 master-abc123，镜像须已由 dev-build-images.yml 构建推送到 SWR）
+#           issue（关联 backlog issue 号，可空）、env（环境，当前仅 test）
+#   退出码 0 = 部署提交成功。
+# 动作：clone GitOps values 仓 → 把全部组件镜像 tag 改写为 <tag> → commit + push。
+# ArgoCD app（cubesandbox-test，见 infrastructure/service.yaml 的 CubeSandbox 行）自动同步。
+# 本仓不构建镜像（构建见 dev-build-images.yml），也不直接操作集群。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "镜像 tag（如 master-abc123；须已存在于 SWR）"
+        required: true
+        type: string
+      issue:
+        description: "关联的 backlog issue 号（可空，仅用于提交信息溯源）"
+        required: false
+        default: ""
+        type: string
+      env:
+        description: "目标环境"
+        required: false
+        type: choice
+        options: [test]
+        default: test
+      gitops_repo:
+        description: "GitOps values 仓（owner/repo）"
+        required: false
+        default: "opensourceways/agentic-infra-deploy"
+        type: string
+      gitops_ref:
+        description: "GitOps 仓分支"
+        required: false
+        default: main
+        type: string
+      values_path:
+        description: "values 文件路径（GitOps 仓内相对路径）"
+        required: false
+        default: envs/test/cubesandbox/values.yaml
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  # 与 dev-build-images.yml 的 REGISTRY 保持一致（组件镜像 repository 前缀）
+  REGISTRY: opensourceways-w5peto.swr-pro.myhuaweicloud.com/opensourceway
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Bump component image tags in GitOps values and push
+        env:
+          GITOPS_TOKEN: ${{ secrets.GITOPS_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          ISSUE: ${{ inputs.issue }}
+          ENVIRONMENT: ${{ inputs.env }}
+          GITOPS_REPO: ${{ inputs.gitops_repo }}
+          GITOPS_REF: ${{ inputs.gitops_ref }}
+          VALUES_PATH: ${{ inputs.values_path }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GITOPS_TOKEN}" ]; then
+            echo "::error::缺少 secret GITOPS_TOKEN（对 GitOps 仓有写权限的 PAT）"; exit 1
+          fi
+          git clone -q --depth 1 -b "${GITOPS_REF}" \
+            "https://x-access-token:${GITOPS_TOKEN}@github.com/${GITOPS_REPO}.git" gitops
+          cd gitops
+          mkdir -p "$(dirname "${VALUES_PATH}")"
+          export VALUES_PATH TAG REGISTRY
+          python3 - <<'PY'
+          import os
+          import sys
+
+          import yaml
+
+          # 组件清单与 deploy/kubernetes/images/build-cube-images.sh 的 ALL_IMAGES 保持同步
+          # （juicefs 等第三方镜像不在此列，由 chart 默认值管理）
+          components = [
+              "cube-master", "cube-volume-juicefs-controller", "cube-templatecenter",
+              "cube-api", "cube-ops", "cube-ops-agent", "cubemastercli", "cube-proxy",
+              "cube-egress", "cube-egress-net", "cubestord", "cube-webui",
+              "cube-observability", "cubelet", "cube-node-operator", "cube-shim",
+              "cube-kernel", "cube-guest", "cube-agent", "cube-node-init",
+              "cube-wait-node-prep", "cube-pvm-host-bootstrap",
+          ]
+          path = os.environ["VALUES_PATH"]
+          tag = os.environ["TAG"]
+          registry = os.environ["REGISTRY"]
+
+          data = {}
+          if os.path.exists(path):
+              with open(path, encoding="utf-8") as f:
+                  data = yaml.safe_load(f) or {}
+
+          images = data.get("images")
+          if images is None:
+              images = {}
+              data["images"] = images
+
+          changed = []
+          for name in components:
+              entry = images.get(name)
+              if not isinstance(entry, dict):
+                  entry = {}
+                  images[name] = entry
+              if not entry.get("repository"):
+                  entry["repository"] = f"{registry}/{name}"
+              if entry.get("tag") != tag:
+                  changed.append(name)
+                  entry["tag"] = tag
+
+          header = (
+              "# 由 CubeSandbox dev-deploy 工作流管理 — 请勿手改镜像 tag（会被覆盖）。\n"
+              "# 其他 chart values（数据库密码等）请放到同目录的 override 文件，由 ArgoCD values 引用。\n"
+          )
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(header)
+              yaml.safe_dump(data, f, sort_keys=False, default_flow_style=False)
+
+          print(f"components: {len(components)}, tag bumped: {len(changed)}")
+          if changed:
+              print("bumped:", " ".join(changed))
+          PY
+
+          if [ -z "$(git status --porcelain -- "${VALUES_PATH}")" ]; then
+            echo "::notice::values 已是目标 tag（${TAG}），无需提交"
+            exit 0
+          fi
+          git config user.name "cube-dev-deploy[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${VALUES_PATH}"
+          if [ -n "${ISSUE}" ]; then
+            msg="cubesandbox: deploy ${TAG} to ${ENVIRONMENT} (backlog #${ISSUE})"
+          else
+            msg="cubesandbox: deploy ${TAG} to ${ENVIRONMENT}"
+          fi
+          git commit -m "${msg}"
+          git push origin "HEAD:${GITOPS_REF}"
+          echo "::notice::已提交 ${msg} → ${GITOPS_REPO}@${GITOPS_REF}，等待 ArgoCD 同步"

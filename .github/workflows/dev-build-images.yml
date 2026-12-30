@@ -1,0 +1,105 @@
+name: dev-build-images
+
+# 开发/测试镜像流水线（fork 自用；上游官方 release 流在 TencentCloud/CubeSandbox 才启用）。
+# push master → 按 branch-sha 规则打 tag（<branch>-<sha6>）构建组件镜像并推 SWR。
+# tag 规则与 backlog issue-3-release 的 branch-sha 规则对齐：
+#   agentic-infra 平台（sub_modes.mode=deploy-only）据此把同名 tag 交给 dev-deploy.yml 部署，
+#   本 workflow 只负责构建+推送，与部署流程通过 tag 约定对齐、互不依赖。
+# 构建入口 = deploy/kubernetes/images/build-cube-images.sh（SOURCE_REF="" 从当前 worktree 构建，
+# 官方 release 是多架构 GHCR/TCR 流，与本流水线互不影响）。
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "镜像 tag（默认 <branch>-<sha6>）"
+        required: false
+        default: ""
+        type: string
+      components:
+        description: "空格分隔的组件镜像名（空=全部，合法名见 build-cube-images.sh）"
+        required: false
+        default: ""
+        type: string
+      push:
+        description: "构建后推送到 SWR"
+        required: false
+        default: true
+        type: boolean
+      mirror:
+        description: "release 资产下载源：空=GitHub releases / cn=cnb.cool"
+        required: false
+        default: ""
+        type: string
+      builder_image:
+        description: "builder 镜像（空=ghcr.io/tencentcloud/cubesandbox-builder:ubuntu2004）"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: dev-build-images-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: opensourceways-w5peto.swr-pro.myhuaweicloud.com/opensourceway
+  # 与官方 release-docker-images.yml 一致：OpenResty 基础镜像用 TCR opensource 镜像，避开 docker hub 限流
+  OPENRESTY_BASE_IMAGE: cube-sandbox-image.tencentcloudcr.com/opensource/openresty:1.21.4.1-6-alpine-fat
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/share/swift || true
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - name: Resolve image tag
+        id: tag
+        run: |
+          if [ -n "${{ inputs.image_tag }}" ]; then
+            echo "tag=${{ inputs.image_tag }}" >> "$GITHUB_OUTPUT"
+          else
+            br="${GITHUB_REF_NAME}"
+            echo "tag=${br}-${GITHUB_SHA:0:6}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Login SWR
+        if: ${{ inputs.push != false }}
+        run: |
+          echo "${{ secrets.SWR_PASS }}" | docker login \
+            -u '${{ secrets.SWR_USER }}' --password-stdin \
+            opensourceways-w5peto.swr-pro.myhuaweicloud.com
+
+      - name: Build component images
+        env:
+          PUSH: ${{ inputs.push != false && '1' || '0' }}
+          MIRROR: ${{ inputs.mirror }}
+          CUBE_BUILDER_IMAGE: ${{ inputs.builder_image }}
+          COMPONENTS: ${{ inputs.components }}
+        run: |
+          set -euo pipefail
+          export IMAGE_TAG="${{ steps.tag.outputs.tag }}"
+          # SOURCE_REF="" → 从当前 worktree 构建（官方默认是按 release tag 导出源码树）；
+          # CUBE_BUILDER_IMAGE 留空时脚本自带默认（ghcr.io 公共镜像）可直接拉取
+          export SOURCE_REF=""
+          bash deploy/kubernetes/images/build-cube-images.sh ${COMPONENTS:-}
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## dev-build-images"
+            echo "- tag: \`${{ steps.tag.outputs.tag }}\`"
+            echo "- push: \`${{ inputs.push != false }}\`"
+            echo "- components: \`${{ inputs.components || 'all' }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
