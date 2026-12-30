@@ -52,8 +52,13 @@ env:
 
 jobs:
   deploy:
-    runs-on: linux-amd64-cpu-8
+    runs-on: dind-builder-runner-linux-amd64-cpu-8
     timeout-minutes: 15
+    container:
+      image: python:3.12
+    steps:
+      - name: Install PyYAML
+        run: pip install --no-cache-dir pyyaml
     steps:
       - name: Bump component image tags in GitOps values and push
         env:

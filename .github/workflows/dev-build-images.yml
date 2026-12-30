@@ -56,13 +56,18 @@ env:
 
 jobs:
   build:
-    runs-on: linux-amd64-cpu-8
+    runs-on: dind-builder-runner-linux-amd64-cpu-8
     timeout-minutes: 350
+    # ARC K8s runner：job 跑在独立 job pod（dind sidecar 提供 daemon，DOCKER_HOST 已指向 tcp://localhost:2375）。
+    # python:3.12（buildpack-deps 基）自带 bash/git/curl；docker CLI 装完即可用 sidecar daemon。
+    container:
+      image: python:3.12
     steps:
-      - name: Free disk space
+      - name: Install docker CLI
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/share/swift || true
-          df -h /
+          docker version || true
+          apt-get update && apt-get install -y --no-install-recommends docker.io
+          docker version
 
       - uses: actions/checkout@v4
 
