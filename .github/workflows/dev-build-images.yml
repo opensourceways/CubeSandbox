@@ -29,9 +29,9 @@ on:
         default: true
         type: boolean
       mirror:
-        description: "release 资产下载源：空=GitHub releases / cn=cnb.cool"
+        description: "release 资产下载源：cn=cnb.cool（国内，默认）/ 空=GitHub releases"
         required: false
-        default: ""
+        default: "cn"
         type: string
       builder_image:
         description: "builder 镜像（空=ghcr.io/tencentcloud/cubesandbox-builder:ubuntu2004）"
@@ -53,7 +53,7 @@ env:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: [X64, dind-builder]
     timeout-minutes: 350
     steps:
       - name: Free disk space
@@ -83,7 +83,8 @@ jobs:
       - name: Build component images
         env:
           PUSH: ${{ inputs.push != false && '1' || '0' }}
-          MIRROR: ${{ inputs.mirror }}
+          # 默认走国内 cnb.cool 源（push master 自动构建无 inputs，空值兜底也为 cn；显式传 github 可切回）
+          MIRROR: ${{ inputs.mirror || 'cn' }}
           CUBE_BUILDER_IMAGE: ${{ inputs.builder_image }}
           COMPONENTS: ${{ inputs.components }}
         run: |
