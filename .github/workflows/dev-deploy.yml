@@ -52,7 +52,7 @@ env:
 
 jobs:
   deploy:
-    runs-on: linux-amd64-cpu-8
+    runs-on: linux-amd64-cpu-1
     timeout-minutes: 15
     container:
       image: python:3.12
